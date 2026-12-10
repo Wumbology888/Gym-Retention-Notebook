@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.25.2"
+__generated_with = "0.26.1"
 app = marimo.App(width="medium", auto_download=["html"])
 
 
@@ -74,7 +74,6 @@ def _(mo):
 
     A sensitivity analysis will compare sign-up-only features with sign-up plus usage rates (section 5). **Literature gaps for TB2:** a dropout-model evaluation study in sports services, a survival-analysis churn reference, and a peer-reviewed source on children's data in analytics.
     """)
-    return
 
 
 @app.cell
@@ -83,7 +82,6 @@ def _(mo):
     ### Use of generative AI
     Copilot was used weekly for orientation and checked against the cited literature. Claude (Anthropic) helped audit the data and structure and draft the narrative, which the group reviewed. All numbers come from the notebook's own code; every source was checked by the group.
     """)
-    return
 
 
 @app.cell
@@ -96,7 +94,6 @@ def _(mo):
 
     The cell below loads the file (semicolon-separated, relative path) and runs the size and completeness checks (Paullada et al., 2021).
     """)
-    return
 
 
 @app.cell
@@ -122,7 +119,6 @@ def _(audit_shape, mo):
     mo.md(f"""
     **Interpretation.** {audit_shape['rows (members)']:,} members is ample for a held-out test set, with no duplicates or blank cells. The raw label is imbalanced ({audit_shape['dropout rate (raw label)']:.0%} dropouts). The next cell groups the columns by **what they measure and when**, which matters most for leakage.
     """)
-    return
 
 
 @app.cell
@@ -158,7 +154,6 @@ def _(mo):
     mo.md(r"""
     **Interpretation.** Only the demographic, plan and activity columns describe a member at joining. Running totals grow with membership length, and the "last two months" columns measure the exit period itself, so both carry outcome information (tested in section 3). Twelve columns are binned copies. Next: range and consistency checks.
     """)
-    return
 
 
 @app.cell
@@ -183,7 +178,6 @@ def _(df_raw, pd):
         columns=["check", "passed", "detail"],
     )
     range_report
-    return
 
 
 @app.cell
@@ -191,7 +185,6 @@ def _(mo):
     mo.md(r"""
     **Interpretation.** Three findings shape the project. **Children:** a large minority are under 18, and the 19 age-0 records are implausible. **The finish date encodes the label:** every active member ends on the extraction date. **Redundancy:** `HasReferences` duplicates `NumberOfReferences`, two activity flags are always zero, and `NumberOfActivities` is exactly the sum of the flags. Next: does the label mean the same thing for every enrolment year?
     """)
-    return
 
 
 @app.cell
@@ -221,7 +214,6 @@ def _(censoring_table, mo):
 
     **Decision: accept**, handling leakage, censoring and children in sections 4–5. Paullada et al. (2021) show that reusing data without understanding how its labels were produced misleads; the finish-date finding is such a case.
     """)
-    return
 
 
 @app.cell
@@ -232,7 +224,6 @@ def _(mo):
 
     Following Tukey (1977), the data are explored before hypotheses are fixed. The raw data are used, so that the findings justify the cleaning in section 4. First, summary statistics.
     """)
-    return
 
 
 @app.cell
@@ -248,7 +239,6 @@ def _(mo, summary_stats):
     mo.md(f"""
     **Interpretation.** Median age is {summary_stats.loc['Age', '50%']:.0f}, but the minimum of {summary_stats.loc['Age', 'min']:.0f} shows children are mixed in. Usage is right-skewed (median {summary_stats.loc['AverageFrequency', '50%']:.2f} weekly visits, maximum {summary_stats.loc['AverageFrequency', 'max']:.2f}), which suits tree models or a log transform in TB2. Most plans allow 7 visits a week.
     """)
-    return
 
 
 @app.cell
@@ -271,7 +261,6 @@ def _(df_raw, plt, sns):
     _ax[1, 2].set_title("Share of members per activity type")
     plt.tight_layout()
     _fig
-    return
 
 
 @app.cell
@@ -279,7 +268,6 @@ def _(mo):
     mo.md(r"""
     **Interpretation.** Age has a separate child peak below 12. Enrolment duration clusters in the first year, matching Sperandei, Vieira and Reis (2016). Most members take no classes, fitness and water dominate, and rare activity types have too few members to learn from. Next: disguised missing values.
     """)
-    return
 
 
 @app.cell
@@ -298,7 +286,6 @@ def _(df_raw, pd):
     )
     disguised_missing["share"] = (disguised_missing["members"] / len(df_raw)).round(3)
     disguised_missing
-    return
 
 
 @app.cell
@@ -306,7 +293,6 @@ def _(mo):
     mo.md(r"""
     **Interpretation.** Age 0 is a missing-value placeholder, removed with the children in section 4. Zero classes is real behaviour. The extract-date finish means "outcome unknown", not "stayed". No imputation is needed. Next: raw dropout by group, with chi-square tests.
     """)
-    return
 
 
 @app.cell
@@ -333,7 +319,6 @@ def _(group_rates, mo):
     mo.md(f"""
     **Interpretation.** Under-18s ({_r[('age_band', '<18')]:.0%}) behave differently from adults. Class attendees ({_r[('takes_classes', 'yes')]:.0%} vs {_r[('takes_classes', 'no')]:.0%}) and members with social ties ({_r[('has_ties', 'yes')]:.0%} vs {_r[('has_ties', 'no')]:.0%}) leave less, consistent with social support aiding adherence. These rates are censored, so they are re-checked on the clean cohort in section 5. Age band is strongly associated with dropout, a fairness risk for RQ3 (section 9). Next: a **leakage screen**, scoring each column alone by ROC-AUC (0.5 = no information).
     """)
-    return
 
 
 @app.cell
@@ -363,7 +348,6 @@ def _(leakage_screen, mo):
     mo.md(f"""
     **Interpretation.** The top five, {', '.join(f'`{f}`' for f in _top['feature'])}, all come from the exit-period or running-total roles. `{_top.iloc[0]['feature']}` alone reaches an AUC of {_top.iloc[0]['single_feature_auc']:.2f} because it measures the gap before exit. This is leakage as Kaufman et al. (2012) define it: information not legitimately available at prediction time. Sign-up and rate columns show modest, believable signal (about 0.50–0.61). Next: correlations among the candidates.
     """)
-    return
 
 
 @app.cell
@@ -385,7 +369,6 @@ def _(corr_matrix, mo):
 
     **Key findings:** (1) the outcome leaks into exit-period and cumulative columns; (2) the raw label is right-censored; (3) children are a distinct population. Each drives a step in section 4.
     """)
-    return
 
 
 @app.cell
@@ -400,7 +383,6 @@ def _(mo):
 
     **4.2 Drop binned copies, constant columns and `HasReferences`.** These are pure redundancy; keeping them would inflate apparent importance.
     """)
-    return
 
 
 @app.cell
@@ -418,7 +400,6 @@ def _(mo, step1_summary):
     mo.md(f"""
     **Result:** {step1_summary['columns before']} → {step1_summary['columns after']} columns, with no information lost. **4.3 Parse dates** and derive `days_enrolled` and `start_month`, needed for the target and for seasonality.
     """)
-    return
 
 
 @app.cell
@@ -441,7 +422,6 @@ def _(mo):
 
     **4.5 Joined before November 2018,** so every member has at least 12 months of observation. *Rejected:* survival analysis now; it is deferred to TB2 week 18.
     """)
-    return
 
 
 @app.cell
@@ -476,7 +456,6 @@ def _(cohort_flow, mo):
     mo.md(f"""
     **Result:** {cohort_flow['analysis cohort']:,} adults remain ({cohort_flow['analysis cohort'] / cohort_flow['all members']:.0%}). The exclusions are a limitation (section 9). **4.6 Target:** `dropout_12m` = 1 if the member left within 365 days. It is uncensored for everyone in the cohort and matches the one-year horizon of Clavel San Emeterio et al. (2019).
     """)
-    return
 
 
 @app.cell
@@ -499,7 +478,6 @@ def _(mo, target_check):
     mo.md(f"""
     **Result:** {target_check.loc['all', 'dropout_12m rate']:.1%} left within a year (raw label: {target_check.loc['all', 'raw Dropout rate']:.1%}). The raw rate drifts with enrolment year while the 12-month rate is broadly stable from 2015 to 2018, confirming the censoring fix. **4.7 Drop IDs, dates, the raw label and leaking columns.** Age and gender are kept for fairness auditing only.
     """)
-    return
 
 
 @app.cell
@@ -542,7 +520,6 @@ def _(dropout_by_join_age, mo):
     mo.md(f"""
     **Interpretation.** First-year dropout peaks among members who joined aged 20–34 ({dropout_by_join_age.loc['20–34', 'dropout_rate']:.1%}) and is lowest for 49–64 ({dropout_by_join_age.loc['49–64', 'dropout_rate']:.1%}). Age is linked to the outcome, so a model could end up targeting by age even with age excluded (RQ3; audited in TB2).
     """)
-    return
 
 
 @app.cell
@@ -576,7 +553,6 @@ def _(clean_summary, leaky_columns, mo):
     | 4.6 | 12-month target | Fixed, comparable horizon |
     | 4.7 | Drop leaking columns | Kaufman et al. (2012) |
     """)
-    return
 
 
 @app.cell
@@ -587,7 +563,6 @@ def _(mo):
 
     Feature construction usually matters more than algorithm choice (Domingos, 2012). Every feature is checked for leakage. **Tier A** features are known at sign-up. **Tier B** features are usage *rates* over the membership: they don't grow with membership length, but a leaver's rate covers a shorter period, so they carry partial outcome exposure (tested in TB2's sensitivity analysis).
     """)
-    return
 
 
 @app.cell
@@ -596,7 +571,6 @@ def _(mo):
     ### Feature 1: `unrestricted_plan`
     **What:** 1 if the plan allows unlimited weekly visits (7).
     """)
-    return
 
 
 @app.cell
@@ -604,7 +578,6 @@ def _(mo):
     mo.md(r"""
     **Why predictive:** a fixed-schedule plan signals deliberate commitment; open-ended intentions are often overestimated (DellaVigna and Malmendier, 2006).
     """)
-    return
 
 
 @app.cell
@@ -612,7 +585,6 @@ def _(mo):
     mo.md(r"""
     **Leakage check:** describes what was bought, not behaviour. Tier A.
     """)
-    return
 
 
 @app.cell
@@ -628,7 +600,6 @@ def _(mo):
     ### Feature 2: `start_season`
     **What:** enrolment season — Jan–Feb, summer, Sep–Oct or other (one-hot encoded).
     """)
-    return
 
 
 @app.cell
@@ -636,7 +607,6 @@ def _(mo):
     mo.md(r"""
     **Why predictive:** New Year and post-summer joiners may act on short-lived motivation.
     """)
-    return
 
 
 @app.cell
@@ -644,7 +614,6 @@ def _(mo):
     mo.md(r"""
     **Leakage check:** known on joining; the month is used, not the year, so it cannot proxy for censoring. Tier A.
     """)
-    return
 
 
 @app.cell
@@ -661,7 +630,6 @@ def _(mo):
     ### Feature 3: `class_share`
     **What:** weekly classes ÷ weekly visits (0 if no visits, capped at 1).
     """)
-    return
 
 
 @app.cell
@@ -669,7 +637,6 @@ def _(mo):
     mo.md(r"""
     **Why predictive:** class attendees leave less (section 3); a share isolates class-centred members regardless of how often they visit.
     """)
-    return
 
 
 @app.cell
@@ -677,7 +644,6 @@ def _(mo):
     mo.md(r"""
     **Leakage check:** built from two rates only; no totals or exit-period data. Tier B.
     """)
-    return
 
 
 @app.cell
@@ -694,7 +660,6 @@ def _(mo):
     ### Feature 4: `plan_utilisation`
     **What:** weekly visits ÷ weekly visits allowed (capped at 1).
     """)
-    return
 
 
 @app.cell
@@ -702,7 +667,6 @@ def _(mo):
     mo.md(r"""
     **Why predictive:** under-using a paid entitlement is the intention–behaviour gap described by DellaVigna and Malmendier (2006).
     """)
-    return
 
 
 @app.cell
@@ -710,7 +674,6 @@ def _(mo):
     mo.md(r"""
     **Leakage check:** whole-membership rate, unlike the excluded exit-period `Ratio`. Tier B.
     """)
-    return
 
 
 @app.cell
@@ -725,7 +688,6 @@ def _(mo):
     mo.md(r"""
     The cell below assembles the candidates. Gender (as `is_male`) and age go into a separate **audit frame** that never enters selection; the activity flags are already binary.
     """)
-    return
 
 
 @app.cell
@@ -754,7 +716,6 @@ def _(mo):
     mo.md(r"""
     **Leakage prevention** is built in: roles were assigned before analysis (section 2), leaking roles were removed (section 4), and the data are split **before** selection (Kaufman et al., 2012). Next: an 80/20 stratified split.
     """)
-    return
 
 
 @app.cell
@@ -769,7 +730,6 @@ def _(mo):
     mo.md(r"""
     **Filter: mutual information** (Guyon and Elisseeff, 2003) captures non-linear dependence. Scores are averaged over 10 seeds, and a **noise floor** is set at the 95th percentile of scores against 20 shuffled labels. Training data only.
     """)
-    return
 
 
 @app.cell
@@ -804,7 +764,6 @@ def _(mi_noise_floor, mi_table, plt):
     _ax.legend(loc="lower right")
     plt.tight_layout()
     _fig
-    return
 
 
 @app.cell
@@ -814,7 +773,6 @@ def _(mi_noise_floor, mi_table, mo, tier_b):
     mo.md(f"""
     **Interpretation.** {len(_above)} of {len(mi_table)} features clear the floor ({mi_noise_floor:.4f}); the strongest are `{mi_table.index[0]}` and `{mi_table.index[1]}`. {len(_above_b)} of these are Tier B, but sign-up features such as `NumberOfActivities` and `UseByTime` also clear it, so honest signal exists without usage data. A univariate filter misses redundancy and interactions, so an embedded method follows.
     """)
-    return
 
 
 @app.cell
@@ -822,7 +780,6 @@ def _(mo):
     mo.md(r"""
     **Embedded: L1 logistic regression** (Tibshirani, 1996) zeroes the coefficients of uninformative features while considering all features together. `C` is chosen by 5-fold cross-validated ROC-AUC on standardised training data. It is used for selection only, not as the TB2 model.
     """)
-    return
 
 
 @app.cell
@@ -860,7 +817,6 @@ def _(l1_best_c, l1_coefs, l1_cv, mo):
     mo.md(f"""
     **Interpretation.** AUC peaks at C = {l1_best_c} ({l1_cv.max():.3f}), where {len(_zero)} coefficients are zero. The largest are `{l1_coefs.index[0]}` ({l1_coefs.iloc[0]:+.3f}) and `{l1_coefs.index[1]}` ({l1_coefs.iloc[1]:+.3f}); negative means lower risk. Next, the week 9 demonstration: the MI ranking computed on the **full** data.
     """)
-    return
 
 
 @app.cell
@@ -883,7 +839,6 @@ def _(leak_demo, mo):
     mo.md(f"""
     **Interpretation.** The rankings agree closely here (Spearman {leak_demo.iloc[0]:.2f}; {leak_demo.iloc[1]}/5 shared top features). But any difference is borrowed from test labels, so selection stays on training data. Next: redundant pairs.
     """)
-    return
 
 
 @app.cell
@@ -899,7 +854,6 @@ def _(mo, redundant_pairs):
     mo.md(f"""
     **Interpretation.** {len(redundant_pairs)} pair(s) exceed |r| = 0.7: {'; '.join(f'`{a}`–`{b}` ({r:+.2f})' for (a, b), r in redundant_pairs.items()) if len(redundant_pairs) else 'none'}. The weaker member of each pair is dropped. `unrestricted_plan` mirrors `class_share` because restricted plans are class plans.
     """)
-    return
 
 
 @app.cell
@@ -944,7 +898,6 @@ def _(L1_MIN, final_features, mo, tier_a):
 
     **Ethics of selection:** excluding age and gender does not remove proxy bias (activity type may track both), so TB2 audits predictions by group. Inflated performance would be a reliability failure, so leakage control is also an ethical safeguard.
     """)
-    return
 
 
 @app.cell
@@ -963,7 +916,6 @@ def _(mo):
 
     The next cell tests the "anonymised" claim: how many members are unique on age, gender and enrolment date?
     """)
-    return
 
 
 @app.cell
@@ -1001,13 +953,12 @@ def _(mo, reid_table):
     | 2 | Discriminatory targeting (dropout varies by age) | Art. 5(1)(a) fairness | Age and gender audit-only; TB2 fairness audit | Barocas and Selbst (2016) |
     | 3 | Unexplained automated decisions | Art. 22 | Interpretable baseline; human review of offers | Mittelstadt et al. (2016) |
     | 4 | Inflated performance (leakage, censoring) | Art. 5(1)(d) accuracy | Leakage roles; 12-month window; split before selection | Kaufman et al. (2012) |
-    | 5 | Children's data (2,686 records) | Recital 38; Art. 8 | Excluded from analysis | GDPR text (academic source: TB2 gap) |
+    | 5 | Children's data (2,793 records) | Recital 38; Art. 8 | Excluded from analysis | GDPR text (academic source: TB2 gap) |
 
     **Security:** data stay in the private repository, and the cohort holds no dates or IDs (Art. 5(1)(f); Art. 32); TB2 week 19 covers deployment threats. **Source:** publication was permitted by the facility, and CC BY 4.0 allows reuse with attribution, but the re-identification result means the group treats the data as personal data throughout.
 
     **Week 10 checkpoint:** re-identification, leakage and children are addressed; risk 5 still needs a peer-reviewed source. **Limitations:** a single facility, 2014–2018 joiners only, partial outcome exposure in Tier B, and rare activity types.
     """)
-    return
 
 
 @app.cell
@@ -1052,7 +1003,6 @@ def _(mo):
 
     van Buuren, S. (2018) *Flexible imputation of missing data*. 2nd edn. Boca Raton, FL: CRC Press.
     """)
-    return
 
 
 if __name__ == "__main__":
