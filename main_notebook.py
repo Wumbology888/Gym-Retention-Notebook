@@ -7,9 +7,441 @@ app = marimo.App(width="medium", auto_download=["html"])
 @app.cell
 def _():
     import marimo as mo
+    import numpy as np
     import pandas as pd
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+    import sklearn
+    from scipy import stats
+    from sklearn.feature_selection import mutual_info_classif
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import roc_auc_score
+    from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
 
-    return mo, pd
+    sns.set_theme(style="whitegrid")
+    RANDOM_STATE = 42
+    return (
+        LogisticRegression,
+        RANDOM_STATE,
+        StandardScaler,
+        StratifiedKFold,
+        cross_val_score,
+        make_pipeline,
+        mo,
+        mutual_info_classif,
+        np,
+        pd,
+        plt,
+        roc_auc_score,
+        sklearn,
+        sns,
+        stats,
+        train_test_split,
+    )
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    # 1. Project Overview and Context
+    *Authorship: Lead — Abdirahman Mohamed | Contributors — Gabriel Aina, Justin Caisey, Richie Adu*
+
+    **Roles:** Abdirahman Mohamed — pipeline, governance, ethics (sections 1, 2, 9); Gabriel Aina — EDA (3); Richie Adu — cleaning (4); Justin Caisey — features (5).
+
+    ## Problem and context
+    Attrition is the central commercial problem for sports facilities: only 30–60% of fitness-centre members remain after a year (Clavel San Emeterio et al., 2019), and most new members of a Brazilian centre left within three months (Sperandei, Vieira and Reis, 2016). Because most losses happen early, the decision that matters is **which new members to support during their first year**. Using five years of real records from a Lisbon sports facility (Pinheiro and Cavique, 2021), this project asks whether at-risk members can be identified from data the facility already holds. Managers can then target retention effort, and members can be supported before they disengage.
+
+    ## Research questions
+    1. Which member and plan characteristics are associated with leaving within 12 months of joining?
+    2. Can first-year dropout be predicted better than a naive baseline, without using information that leaks the outcome?
+    3. Would such predictions fall disproportionately on particular age or gender groups?
+
+    ## Machine learning framing
+    **Supervised binary classification:** the target `dropout_12m` is 1 if a member left within 365 days of joining (section 4). Labels are observed for every member; reinforcement learning does not fit, as there is no environment in which to trial interventions. The business goal fixes the task (Fayyad, Piatetsky-Shapiro and Smyth, 1996). Clavel San Emeterio et al. (2019) framed dropout the same way and report around 70% effectiveness, which gives TB2 a benchmark. **Baseline:** predict dropout for everyone (about 62% of the cohort). Because the classes are imbalanced, TB2 will report recall and precision–recall, not accuracy alone (Saito and Rehmsmeier, 2015).
+
+    **Datasets considered:** this dataset (selected: real records with a documented label); `gym_membership.csv` (rejected after audit: synthetic, with no feature–target relationship); a telecom churn set (rejected: outside the domain).
+
+    ## TB2 plan
+    | Week | Work (section) |
+    |---|---|
+    | 14–15 | Stratified split; majority baseline; logistic regression versus random forest (Breiman, 2001); tuning on training data only, with class weights (6) |
+    | 17 | Recall, precision, PR-AUC against the baseline; confusion matrix costed as missed leaver vs wasted offer (7) |
+    | 18 | Survival analysis, which uses the censored members excluded in section 4 (8) |
+    | 19 | Fairness audit by age band and gender; security threats (9) |
+    | 20–21 | Conclusions, limitations, Copilot reflection (10) |
+
+    A sensitivity analysis will compare sign-up-only features with sign-up plus usage rates (section 5). **Literature gaps for TB2:** a dropout-model evaluation study in sports services, a survival-analysis churn reference, and a peer-reviewed source on children's data in analytics.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### Use of generative AI
+    Copilot was used weekly for orientation and checked against the cited literature. Claude (Anthropic) helped audit the data and structure and draft the narrative, which the group reviewed. All numbers come from the notebook's own code; every source was checked by the group.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    # 2. Dataset Description
+    *Authorship: Lead — Abdirahman Mohamed*
+
+    The Sport Services Dataset (Pinheiro and Cavique, 2020; described in Pinheiro and Cavique, 2021) holds real ERP records from a Lisbon sports facility: every member who enrolled between June 2014 and October 2019, with visits logged by RFID access control. Identifiers were removed and IDs regenerated before publication, with the facility's permission. Both the dataset (Mendeley Data, version 1, published 26 September 2020; accessed 25 November 2026) and its data article are licensed under CC BY 4.0, which permits reuse, including adaptation, with attribution. A membership ends when the member asks to leave or reaches two months of unpaid fees. Members still enrolled at extraction (31 October 2019) carry that date as their finish date, with Dropout = 0.
+
+    The cell below loads the file (semicolon-separated, relative path) and runs the size and completeness checks (Paullada et al., 2021).
+    """)
+    return
+
+
+@app.cell
+def _(mo, pd):
+    df_raw = pd.read_csv(mo.notebook_location() / "DadosV3.csv", sep=";")
+    audit_shape = pd.Series(
+        {
+            "rows (members)": len(df_raw),
+            "columns": df_raw.shape[1],
+            "exact duplicate rows": int(df_raw.duplicated().sum()),
+            "duplicate member IDs": int(df_raw["Id"].duplicated().sum()),
+            "missing cells": int(df_raw.isna().sum().sum()),
+            "dropout rate (raw label)": round(df_raw["Dropout"].mean(), 3),
+        },
+        name="value",
+    )
+    audit_shape
+    return audit_shape, df_raw
+
+
+@app.cell
+def _(audit_shape, mo):
+    mo.md(f"""
+    **Interpretation.** {audit_shape['rows (members)']:,} members is ample for a held-out test set, with no duplicates or blank cells. The raw label is imbalanced ({audit_shape['dropout rate (raw label)']:.0%} dropouts). The next cell groups the columns by **what they measure and when**, which matters most for leakage.
+    """)
+    return
+
+
+@app.cell
+def _(df_raw, pd):
+    column_roles = {
+        "Identifier": ["Id"],
+        "Demographic": ["Age", "Gender"],
+        "Enrolment dates": ["EnrollmentStart", "EnrollmentFinish", "LastPeriodStart", "LastPeriodFinish", "DateLastVisit"],
+        "Plan / sign-up": ["UseByTime", "AllowedWeeklyVisitsBySLA", "NumberOfReferences", "HasReferences"],
+        "Activity type (flags)": [c for c in df_raw.columns if c.endswith("Activities") and c != "NumberOfActivities"] + ["NumberOfActivities"],
+        "Usage rate (whole membership)": ["AverageFrequency", "AttendedClassesAverage"],
+        "Running total (whole membership)": ["EnrollmentDuration", "LifetimeValue", "NumberOfFrequencies", "AttendedClasses", "NumberOfRenewals"],
+        "Last two months / at exit": ["DaysWithoutFrequency", "AllowedNumberOfVisitsBySLA", "RealNumberOfVisits", "Ratio"],
+        "Binned copy of another column": [c for c in df_raw.columns if "Class1" in c or "Class2" in c or c == "AgeClass"],
+        "Target": ["Dropout"],
+    }
+    column_role = {c: role for role, cols in column_roles.items() for c in cols}
+    role_table = (
+        pd.Series(column_role, name="role")
+        .reset_index()
+        .rename(columns={"index": "column"})
+        .groupby("role")["column"]
+        .agg(n="count", columns=lambda s: ", ".join(s))
+        .reset_index()
+    )
+    assert len(column_role) == df_raw.shape[1], "every column must have a role"
+    role_table
+    return (column_role,)
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Interpretation.** Only the demographic, plan and activity columns describe a member at joining. Running totals grow with membership length, and the "last two months" columns measure the exit period itself, so both carry outcome information (tested in section 3). Twelve columns are binned copies. Next: range and consistency checks.
+    """)
+    return
+
+
+@app.cell
+def _(df_raw, pd):
+    _d = df_raw.copy()
+    for _c in ["EnrollmentStart", "EnrollmentFinish", "DateLastVisit"]:
+        _d[_c] = pd.to_datetime(_d[_c])
+    _activity_cols = [c for c in _d.columns if c.endswith("Activities") and c != "NumberOfActivities"]
+    _extract_date = pd.Timestamp("2019-10-31")
+    range_report = pd.DataFrame(
+        [
+            ("Age between 0 and 100", _d["Age"].between(0, 100).all(), f"range {_d['Age'].min()}–{_d['Age'].max()}"),
+            ("Age above 0", (_d["Age"] > 0).all(), f"{(_d['Age'] == 0).sum()} members recorded as age 0"),
+            ("Member is an adult (18+)", (_d["Age"] >= 18).all(), f"{(_d['Age'] < 18).sum():,} under 18, {(_d['Age'] < 10).sum():,} under 10"),
+            ("Finish date on/after start date", (_d["EnrollmentFinish"] >= _d["EnrollmentStart"].dt.normalize()).all(), ""),
+            ("Last visit on/before finish date", (_d["DateLastVisit"] <= _d["EnrollmentFinish"] + pd.Timedelta(days=1)).all(), ""),
+            ("HasReferences = (NumberOfReferences > 0)", (_d["HasReferences"] == (_d["NumberOfReferences"] > 0).astype(int)).all(), "redundant pair"),
+            ("NumberOfActivities = sum of activity flags", (_d["NumberOfActivities"] == _d[_activity_cols].sum(axis=1)).mean() == 1, f"{(_d['NumberOfActivities'] == _d[_activity_cols].sum(axis=1)).mean():.1%} match"),
+            ("No constant columns", _d.nunique().min() > 1, ", ".join(_d.columns[_d.nunique() == 1])),
+            ("Every active member (Dropout = 0) finishes on extract date", (_d.loc[_d["Dropout"] == 0, "EnrollmentFinish"] == _extract_date).all(), f"{(_d.loc[_d['Dropout'] == 0, 'EnrollmentFinish'] == _extract_date).sum():,} of {(_d['Dropout'] == 0).sum():,}"),
+        ],
+        columns=["check", "passed", "detail"],
+    )
+    range_report
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Interpretation.** Three findings shape the project. **Children:** a large minority are under 18, and the 19 age-0 records are implausible. **The finish date encodes the label:** every active member ends on the extraction date. **Redundancy:** `HasReferences` duplicates `NumberOfReferences`, two activity flags are always zero, and `NumberOfActivities` is exactly the sum of the flags. Next: does the label mean the same thing for every enrolment year?
+    """)
+    return
+
+
+@app.cell
+def _(df_raw, pd):
+    _start = pd.to_datetime(df_raw["EnrollmentStart"])
+    censoring_table = (
+        df_raw.assign(start_year=_start.dt.year)
+        .groupby("start_year")["Dropout"]
+        .agg(members="size", dropout_rate="mean")
+        .round(3)
+    )
+    censoring_table
+    return (censoring_table,)
+
+
+@app.cell
+def _(censoring_table, mo):
+    mo.md(f"""
+    **Interpretation.** Recorded dropout falls from {censoring_table['dropout_rate'].iloc[0]:.0%} ({censoring_table.index[0]} joiners) to {censoring_table['dropout_rate'].iloc[-1]:.0%} ({censoring_table.index[-1]} joiners). Recent members have simply had less time to leave: this is **right-censoring**, which would make enrolment date look predictive. Section 4 fixes it with a 12-month window.
+
+    | Criterion | Verdict |
+    |---|---|
+    | Size / completeness | 14,942 members; no blanks or duplicates; 19 implausible ages |
+    | Relevance / provenance | Real dropout records; peer-reviewed data article |
+    | Licence | CC BY 4.0 (article); dataset page to confirm |
+    | Bias risk | Imbalance, censoring, children, 60/40 female/male |
+
+    **Decision: accept**, handling leakage, censoring and children in sections 4–5. Paullada et al. (2021) show that reusing data without understanding how its labels were produced misleads; the finish-date finding is such a case.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    # 3. Exploratory Data Analysis
+    *Authorship: Lead — Gabriel Aina*
+
+    Following Tukey (1977), the data are explored before hypotheses are fixed. The raw data are used, so that the findings justify the cleaning in section 4. First, summary statistics.
+    """)
+    return
+
+
+@app.cell
+def _(df_raw):
+    eda_numeric = ["Age", "EnrollmentDuration", "AverageFrequency", "AttendedClassesAverage", "AllowedWeeklyVisitsBySLA", "LifetimeValue", "NumberOfFrequencies"]
+    summary_stats = df_raw[eda_numeric].describe().T.round(2)
+    summary_stats
+    return (summary_stats,)
+
+
+@app.cell
+def _(mo, summary_stats):
+    mo.md(f"""
+    **Interpretation.** Median age is {summary_stats.loc['Age', '50%']:.0f}, but the minimum of {summary_stats.loc['Age', 'min']:.0f} shows children are mixed in. Usage is right-skewed (median {summary_stats.loc['AverageFrequency', '50%']:.2f} weekly visits, maximum {summary_stats.loc['AverageFrequency', 'max']:.2f}), which suits tree models or a log transform in TB2. Most plans allow 7 visits a week.
+    """)
+    return
+
+
+@app.cell
+def _(df_raw, plt, sns):
+    _fig, _ax = plt.subplots(2, 3, figsize=(16, 8))
+    sns.histplot(df_raw["Age"], bins=40, ax=_ax[0, 0])
+    _ax[0, 0].axvline(18, color="red", linestyle="--", label="18")
+    _ax[0, 0].legend()
+    _ax[0, 0].set_title("Age")
+    sns.histplot(df_raw["EnrollmentDuration"], bins=40, ax=_ax[0, 1])
+    _ax[0, 1].set_title("Enrolment duration (months)")
+    sns.histplot(df_raw["AverageFrequency"], bins=40, ax=_ax[0, 2])
+    _ax[0, 2].set_title("Average weekly visits")
+    sns.histplot(df_raw["AttendedClassesAverage"], bins=40, ax=_ax[1, 0])
+    _ax[1, 0].set_title("Average weekly classes")
+    df_raw["AllowedWeeklyVisitsBySLA"].round().value_counts().sort_index().plot.bar(ax=_ax[1, 1])
+    _ax[1, 1].set_title("Allowed weekly visits (plan)")
+    _act = df_raw[[c for c in df_raw.columns if c.endswith("Activities") and c != "NumberOfActivities"]].mean().sort_values()
+    _act.plot.barh(ax=_ax[1, 2])
+    _ax[1, 2].set_title("Share of members per activity type")
+    plt.tight_layout()
+    _fig
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Interpretation.** Age has a separate child peak below 12. Enrolment duration clusters in the first year, matching Sperandei, Vieira and Reis (2016). Most members take no classes, fitness and water dominate, and rare activity types have too few members to learn from. Next: disguised missing values.
+    """)
+    return
+
+
+@app.cell
+def _(df_raw, pd):
+    _finish = pd.to_datetime(df_raw["EnrollmentFinish"])
+    disguised_missing = pd.DataFrame(
+        {
+            "check": ["Age recorded as 0", "Zero average weekly visits", "No classes ever attended", "Finish date = extract date (still active)"],
+            "members": [
+                int((df_raw["Age"] == 0).sum()),
+                int((df_raw["AverageFrequency"] == 0).sum()),
+                int((df_raw["AttendedClasses"] == 0).sum()),
+                int((_finish == pd.Timestamp("2019-10-31")).sum()),
+            ],
+        }
+    )
+    disguised_missing["share"] = (disguised_missing["members"] / len(df_raw)).round(3)
+    disguised_missing
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Interpretation.** Age 0 is a missing-value placeholder, removed with the children in section 4. Zero classes is real behaviour. The extract-date finish means "outcome unknown", not "stayed". No imputation is needed. Next: raw dropout by group, with chi-square tests.
+    """)
+    return
+
+
+@app.cell
+def _(df_raw, pd, stats):
+    _d = df_raw.assign(
+        age_band=pd.cut(df_raw["Age"], [-1, 17, 25, 35, 50, 120], labels=["<18", "18–25", "26–35", "36–50", "50+"]),
+        plan=df_raw["AllowedWeeklyVisitsBySLA"].round().map(lambda v: "unrestricted (7)" if v == 7 else "restricted (<7)"),
+        takes_classes=(df_raw["AttendedClasses"] > 0).map({True: "yes", False: "no"}),
+        has_ties=(df_raw["NumberOfReferences"] > 0).map({True: "yes", False: "no"}),
+    )
+    _rows = []
+    for _g in ["age_band", "Gender", "plan", "takes_classes", "has_ties"]:
+        _p = stats.chi2_contingency(pd.crosstab(_d[_g], _d["Dropout"]))[1]
+        for _lvl, _sub in _d.groupby(_g, observed=True):
+            _rows.append({"group": _g, "level": str(_lvl), "members": len(_sub), "dropout_rate": round(_sub["Dropout"].mean(), 3), "chi2_p": round(_p, 4)})
+    group_rates = pd.DataFrame(_rows)
+    group_rates
+    return (group_rates,)
+
+
+@app.cell
+def _(group_rates, mo):
+    _r = group_rates.set_index(["group", "level"])["dropout_rate"]
+    mo.md(f"""
+    **Interpretation.** Under-18s ({_r[('age_band', '<18')]:.0%}) behave differently from adults. Class attendees ({_r[('takes_classes', 'yes')]:.0%} vs {_r[('takes_classes', 'no')]:.0%}) and members with social ties ({_r[('has_ties', 'yes')]:.0%} vs {_r[('has_ties', 'no')]:.0%}) leave less, consistent with social support aiding adherence. These rates are censored, so they are re-checked on the clean cohort in section 5. Age band is strongly associated with dropout, a fairness risk for RQ3 (section 9). Next: a **leakage screen**, scoring each column alone by ROC-AUC (0.5 = no information).
+    """)
+    return
+
+
+@app.cell
+def _(column_role, df_raw, pd, plt, roc_auc_score, sns):
+    _num = df_raw.select_dtypes("number").drop(columns=["Dropout"])
+    _num = _num.loc[:, (_num.nunique() > 1) & ~_num.columns.str.contains("Class")]
+    leakage_screen = pd.DataFrame(
+        {
+            "feature": _num.columns,
+            "single_feature_auc": [max(roc_auc_score(df_raw["Dropout"], _num[c]), 1 - roc_auc_score(df_raw["Dropout"], _num[c])) for c in _num.columns],
+            "role": [column_role[c] for c in _num.columns],
+        }
+    ).sort_values("single_feature_auc", ascending=False)
+    _fig, _ax = plt.subplots(figsize=(10, 7))
+    sns.barplot(data=leakage_screen, y="feature", x="single_feature_auc", hue="role", dodge=False, ax=_ax)
+    _ax.axvline(0.5, color="black", linewidth=1)
+    _ax.set_xlim(0.45, 0.85)
+    _ax.set_title("Leakage screen: single-feature AUC against raw Dropout")
+    plt.tight_layout()
+    _fig
+    return (leakage_screen,)
+
+
+@app.cell
+def _(leakage_screen, mo):
+    _top = leakage_screen.head(5)
+    mo.md(f"""
+    **Interpretation.** The top five, {', '.join(f'`{f}`' for f in _top['feature'])}, all come from the exit-period or running-total roles. `{_top.iloc[0]['feature']}` alone reaches an AUC of {_top.iloc[0]['single_feature_auc']:.2f} because it measures the gap before exit. This is leakage as Kaufman et al. (2012) define it: information not legitimately available at prediction time. Sign-up and rate columns show modest, believable signal (about 0.50–0.61). Next: correlations among the candidates.
+    """)
+    return
+
+
+@app.cell
+def _(df_raw, plt, sns):
+    _cols = ["Age", "AllowedWeeklyVisitsBySLA", "UseByTime", "NumberOfReferences", "WaterActivities", "FitnessActivities", "CombatActivities", "NumberOfActivities", "AverageFrequency", "AttendedClassesAverage", "Dropout"]
+    corr_matrix = df_raw[_cols].corr().round(2)
+    _fig, _ax = plt.subplots(figsize=(10, 8))
+    sns.heatmap(corr_matrix, annot=True, cmap="vlag", center=0, ax=_ax)
+    _ax.set_title("Correlation between candidate features and Dropout")
+    plt.tight_layout()
+    _fig
+    return (corr_matrix,)
+
+
+@app.cell
+def _(corr_matrix, mo):
+    mo.md(f"""
+    **Interpretation.** No candidate correlates strongly with the label (maximum |r| = {corr_matrix['Dropout'].drop('Dropout').abs().max():.2f}), so prediction must combine features. Water and fitness activities are opposed ({corr_matrix.loc['WaterActivities', 'FitnessActivities']:.2f}), reflecting distinct pool and gym members. Pearson correlation misses non-linear effects (section 5 uses mutual information).
+
+    **Key findings:** (1) the outcome leaks into exit-period and cumulative columns; (2) the raw label is right-censored; (3) children are a distinct population. Each drives a step in section 4.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    # 4. Data Cleaning and Preparation
+    *Authorship: Lead — Justin Caisey
+
+    Each transformation has its own cell, preceded by the problem, decision and rejected alternative.
+
+    **4.1 Missing values: no imputation.** The mechanism is known (section 3): age 0 goes with the children, and the extract-date finish is handled as censoring. Rubin (1976) and van Buuren (2018) both require understanding the missingness mechanism before choosing a remedy; median-imputing age 0 would invent ages for likely children. Zero duplicates were confirmed in section 2.
+
+    **4.2 Drop binned copies, constant columns and `HasReferences`.** These are pure redundancy; keeping them would inflate apparent importance.
+    """)
+    return
+
+
+@app.cell
+def _(column_role, df_raw, pd):
+    _drop = [c for c, r in column_role.items() if r == "Binned copy of another column"]
+    _drop += list(df_raw.columns[df_raw.nunique() == 1]) + ["HasReferences"]
+    df_step1 = df_raw.drop(columns=_drop)
+    step1_summary = pd.Series({"columns before": df_raw.shape[1], "columns after": df_step1.shape[1], "dropped": ", ".join(_drop)})
+    step1_summary
+    return df_step1, step1_summary
+
+
+@app.cell
+def _(mo, step1_summary):
+    mo.md(f"""
+    **Result:** {step1_summary['columns before']} → {step1_summary['columns after']} columns, with no information lost. **4.3 Parse dates** and derive `days_enrolled` and `start_month`, needed for the target and for seasonality.
+    """)
+    return
+
+
+@app.cell
+def _(df_step1, pd):
+    df_step2 = df_step1.copy()
+    for _c in ["EnrollmentStart", "EnrollmentFinish", "LastPeriodStart", "LastPeriodFinish", "DateLastVisit"]:
+        df_step2[_c] = pd.to_datetime(df_step2[_c])
+    df_step2["days_enrolled"] = (df_step2["EnrollmentFinish"] - df_step2["EnrollmentStart"]).dt.days
+    df_step2["start_month"] = df_step2["EnrollmentStart"].dt.month
+    df_step2[["EnrollmentStart", "EnrollmentFinish", "days_enrolled", "start_month"]].describe(include="all").loc[["min", "max", "mean"]]
+    return (df_step2,)
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Result:** all dates parse, and no durations are negative.
+
+    **4.4 Adults at joining only.** Parents decide whether children stay, and children's data need extra protection (Recital 38). `Age` is treated as age at the end of membership (or at extraction for active members), so a long-standing member recorded as 20 may have joined as a child. Age at joining is therefore estimated as `Age` minus full years enrolled, and members under 18 at joining are excluded, together with the 19 implausible age-0 records. This is an estimate: without a date of birth, a member can be up to a year out. *Rejected:* filtering on recorded `Age` alone, which would keep members who enrolled as children; and using age as a feature, which would mix two business problems.
+
+    **4.5 Joined before November 2018,** so every member has at least 12 months of observation. *Rejected:* survival analysis now; it is deferred to TB2 week 18.
+    """)
+    return
 
 
 @app.cell
@@ -18,138 +450,341 @@ def _():
 
 
 @app.cell
-def _(mo):
-    mo.md("""
-    # 1. Project Overview and Context
-    *Authorship Note: Lead Author: Abdirahman Mohamed | Group Members: Justin Casey, Richie Adu, Gabriel Aina*
+def _(df_step2, pd):
+    # Age is recorded at the end of membership; subtract full years enrolled to estimate age at joining
+    _years_enrolled = (df_step2["days_enrolled"] / 365.25).astype(int)
+    _age_at_joining = df_step2["Age"] - _years_enrolled
+    _adult = (_age_at_joining >= 18) & (df_step2["Age"] > 0)
+    _observable = df_step2["EnrollmentStart"] < pd.Timestamp("2018-11-01")
+    df_cohort = df_step2[_adult & _observable].copy()
+    df_cohort["age_at_joining"] = _age_at_joining[_adult & _observable]
+    cohort_flow = pd.Series(
+        {
+            "all members": len(df_step2),
+            "excluded: under 18 at joining (incl. age 0)": int((~_adult).sum()),
+            "excluded: joined from Nov 2018 (adults)": int((_adult & ~_observable).sum()),
+            "analysis cohort": len(df_cohort),
+        },
+        name="members",
+    )
+    cohort_flow
+    return cohort_flow, df_cohort
 
-    ## Group Members & Project Roles
-    * **Abdirahman Mohamed:** Lead Author / Data Pipeline & Governance
-    * **Gabriel Aina:** Group Member / Exploratory Data Analysis & Visualisation
-    * **Justin Casey:** Group Member / Feature Engineering & Literature Audit
-    * **Richie Adu:** Group Member / Feature Engineering & Literature Audit
 
-    ## Problem Statement & Business Context (Week 1)
-    Commercial health and fitness clubs experience revenue unpredictability due to subscriber tier churn, unpredicted cancellations, and the underutilization of premium amenities. This project investigates member attendance patterns, facility usage habits, and membership tier allocations (`abonoment_type`: Standard vs Premium). The analytical objective is to provide actionable decision support for gym management to identify key engagement signals, optimize class schedules, and target high-risk members with proactive retention offers.
-
-    ## Initial Research Questions (Week 1)
-    1. Which behavioral usage attributes (such as visit frequency, session duration, and sauna usage) provide the strongest predictive signal for premium subscription tiers?
-    2. How does participation in group fitness lessons correlate with overall weekly check-in frequency and member retention?
-    3. Can gym members be segmented into distinct behavioral personas using unsupervised clustering without relying on sensitive demographic attributes?
-
-    ## Machine Learning Framing & Baselines (Week 2)
-    The primary business intelligence problem is framed as **Supervised Binary Classification**: given observable member usage logs (features $X$), we predict whether a member holds a `Premium` or `Standard` subscription tier (target outcome $y$). Supervised classification is the appropriate learning type because historical membership labels are observed, allowing predictive models to learn boundaries between tiers (Fayyad et al., 1996). Unsupervised $K$-Means clustering serves as a secondary approach to discover usage personas, whereas reinforcement learning is a worse fit due to the absence of a live trial-and-error reward environment.
-
-    * **Working Input Features ($X$):** `Age`, `gender`, `visit_per_week`, `avg_time_in_gym`, `uses_sauna`, `drink_abo`, `personal_training`.
-    * **Working Target Outcome ($y$):** `abonoment_type` (`Premium` vs `Standard`) or `attend_group_lesson` (`True` vs `False`).
-    * **Simplest Non-ML Baseline:** Predicting the majority class (e.g., assuming all members hold `Standard` subscriptions) or a fixed heuristic rule (e.g., "if `visit_per_week` > 3 and `uses_sauna` == True, predict `Premium`").
-
-    ## Literature Grounding & Search Terms (Weeks 1 & 2)
-    Framing customer tier prediction as a supervised classification problem aligns with established business intelligence literature, where observable behavioral logs are leveraged to model subscriber decisions (Fayyad et al., 1996).
-
-    * Keywords: `"gym membership retention classification machine learning"`, `"algorithmic fairness customer segmentation clustering"`.
-
-    ## Candidate Datasets Scouted (Week 1 First Pass)
-    * **Option 1 (Selected):** `gym_membership.csv` (1,000 records, 17 attributes; CC0 Public Domain via Kaggle).
-    * **Option 2 (Alternative):** E-commerce Customer Churn Dataset (Kaggle).
-    * **Option 3 (Alternative):** Telecom Subscription Retention Log (UCI Repository).
+@app.cell
+def _(cohort_flow, mo):
+    mo.md(f"""
+    **Result:** {cohort_flow['analysis cohort']:,} adults remain ({cohort_flow['analysis cohort'] / cohort_flow['all members']:.0%}). The exclusions are a limitation (section 9). **4.6 Target:** `dropout_12m` = 1 if the member left within 365 days. It is uncensored for everyone in the cohort and matches the one-year horizon of Clavel San Emeterio et al. (2019).
     """)
     return
 
 
 @app.cell
-def _(pd):
-    # Mechanical audit on gym_membership.csv
-    df_raw = pd.read_csv(
-    "https://raw.githubusercontent.com/Wumbology888/Gym-Retention-Notebook/main/gym_membership.csv"
+def _(df_cohort, pd):
+    df_target = df_cohort.copy()
+    df_target["dropout_12m"] = ((df_target["Dropout"] == 1) & (df_target["days_enrolled"] <= 365)).astype(int)
+    target_check = pd.DataFrame(
+        {
+            "dropout_12m rate": df_target.groupby(df_target["EnrollmentStart"].dt.year)["dropout_12m"].mean().round(3),
+            "raw Dropout rate": df_target.groupby(df_target["EnrollmentStart"].dt.year)["Dropout"].mean().round(3),
+        }
     )
+    target_check.loc["all"] = [round(df_target["dropout_12m"].mean(), 3), round(df_target["Dropout"].mean(), 3)]
+    target_check
+    return df_target, target_check
 
-    total_records = len(df_raw)
-    total_cols = df_raw.shape[1]
-    n_duplicates = int(df_raw.duplicated().sum())
-    n_unique_ids = int(df_raw["id"].nunique())
-    std_count = int((df_raw["abonoment_type"] == "Standard").sum())
-    prem_count = int((df_raw["abonoment_type"] == "Premium").sum())
-    missing_fav_lesson = int(df_raw["fav_group_lesson"].isna().sum())
-    missing_fav_drink = int(df_raw["fav_drink"].isna().sum())
-    return (
-        df_raw,
-        missing_fav_drink,
-        missing_fav_lesson,
-        n_duplicates,
-        n_unique_ids,
-        prem_count,
-        std_count,
-        total_cols,
-        total_records,
+
+@app.cell
+def _(mo, target_check):
+    mo.md(f"""
+    **Result:** {target_check.loc['all', 'dropout_12m rate']:.1%} left within a year (raw label: {target_check.loc['all', 'raw Dropout rate']:.1%}). The raw rate drifts with enrolment year while the 12-month rate is broadly stable from 2015 to 2018, confirming the censoring fix. **4.7 Drop IDs, dates, the raw label and leaking columns.** Age and gender are kept for fairness auditing only.
+    """)
+    return
+
+
+@app.cell
+def _():
+    return
+
+
+@app.cell
+def _(df_target, pd, plt):
+    from matplotlib.ticker import PercentFormatter
+
+    _bands = pd.cut(
+        df_target["age_at_joining"], [17, 19, 34, 48, 64, 120],
+        labels=["18–19", "20–34", "35–48", "49–64", "65+"],
     )
+    dropout_by_join_age = (
+        df_target.groupby(_bands, observed=True)["dropout_12m"]
+        .agg(members="size", dropout_rate="mean")
+        .round(3)
+    )
+    _fig, _ax = plt.subplots(figsize=(8, 3.5))
+    _ax.barh(dropout_by_join_age.index.astype(str)[::-1], dropout_by_join_age["dropout_rate"][::-1])
+    _ax.xaxis.set_major_formatter(PercentFormatter(xmax=1))
+    _ax.set_xlim(0, 1)
+    _ax.bar_label(_ax.containers[0], labels=[f"{v:.1%}" for v in dropout_by_join_age["dropout_rate"][::-1]], padding=3)
+    _ax.set_xlabel("First-year dropout rate (dropout_12m)")
+    _ax.set_title("First-year dropout by estimated joining age")
+    plt.tight_layout()
+    _fig
+    return (dropout_by_join_age,)
+
+
+@app.cell
+def _():
+    return
+
+
+@app.cell
+def _(dropout_by_join_age, mo):
+    mo.md(f"""
+    **Interpretation.** First-year dropout peaks among members who joined aged 20–34 ({dropout_by_join_age.loc['20–34', 'dropout_rate']:.1%}) and is lowest for 49–64 ({dropout_by_join_age.loc['49–64', 'dropout_rate']:.1%}). Age is linked to the outcome, so a model could end up targeting by age even with age excluded (RQ3; audited in TB2).
+    """)
+    return
+
+
+@app.cell
+def _(column_role, df_raw, df_target, pd):
+    leaky_columns = [c for c, r in column_role.items() if r in ("Running total (whole membership)", "Last two months / at exit") and c in df_target.columns]
+    _drop = ["Id", "Dropout", "EnrollmentStart", "EnrollmentFinish", "LastPeriodStart", "LastPeriodFinish", "DateLastVisit", "days_enrolled"] + leaky_columns
+    df_clean = df_target.drop(columns=_drop).reset_index(drop=True)
+    clean_summary = pd.DataFrame(
+        {
+            "raw data": [df_raw.shape[0], df_raw.shape[1], "Dropout (censored)"],
+            "clean data": [df_clean.shape[0], df_clean.shape[1], "dropout_12m (fixed window)"],
+        },
+        index=["rows", "columns", "target"],
+    )
+    clean_summary
+    return clean_summary, df_clean, leaky_columns
+
+
+@app.cell
+def _(clean_summary, leaky_columns, mo):
+    mo.md(f"""
+    **Result:** {clean_summary.loc['rows', 'clean data']:,} rows × {clean_summary.loc['columns', 'clean data']} columns. Leaking columns removed: {', '.join(f'`{c}`' for c in leaky_columns)}.
+
+    | Step | Transformation | Justification |
+    |---|---|---|
+    | 4.1 | No imputation | Known mechanism (Rubin, 1976; van Buuren, 2018) |
+    | 4.2 | Drop redundant columns | Duplicated information |
+    | 4.3 | Parse dates | Needed for target and season |
+    | 4.4 | Adults only | Different decision-maker; Recital 38 |
+    | 4.5 | Joined before Nov 2018 | Removes censoring |
+    | 4.6 | 12-month target | Fixed, comparable horizon |
+    | 4.7 | Drop leaking columns | Kaufman et al. (2012) |
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    # 5. Feature Engineering and Selection
+    *Authorship: Lead — Justin Caisey*
+
+    Feature construction usually matters more than algorithm choice (Domingos, 2012). Every feature is checked for leakage. **Tier A** features are known at sign-up. **Tier B** features are usage *rates* over the membership: they don't grow with membership length, but a leaver's rate covers a shorter period, so they carry partial outcome exposure (tested in TB2's sensitivity analysis).
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### Feature 1: `unrestricted_plan`
+    **What:** 1 if the plan allows unlimited weekly visits (7).
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Why predictive:** a fixed-schedule plan signals deliberate commitment; open-ended intentions are often overestimated (DellaVigna and Malmendier, 2006).
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Leakage check:** describes what was bought, not behaviour. Tier A.
+    """)
+    return
+
+
+@app.cell
+def _(df_clean):
+    feat_unrestricted = (df_clean["AllowedWeeklyVisitsBySLA"].round() == 7).astype(int).rename("unrestricted_plan")
+    feat_unrestricted.value_counts()
+    return (feat_unrestricted,)
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### Feature 2: `start_season`
+    **What:** enrolment season — Jan–Feb, summer, Sep–Oct or other (one-hot encoded).
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Why predictive:** New Year and post-summer joiners may act on short-lived motivation.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Leakage check:** known on joining; the month is used, not the year, so it cannot proxy for censoring. Tier A.
+    """)
+    return
+
+
+@app.cell
+def _(df_clean, pd):
+    _season_map = {1: "jan_feb", 2: "jan_feb", 6: "summer", 7: "summer", 8: "summer", 9: "sep_oct", 10: "sep_oct"}
+    feat_season = pd.get_dummies(df_clean["start_month"].map(_season_map).fillna("other"), prefix="season", dtype=int)
+    feat_season.sum()
+    return (feat_season,)
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### Feature 3: `class_share`
+    **What:** weekly classes ÷ weekly visits (0 if no visits, capped at 1).
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Why predictive:** class attendees leave less (section 3); a share isolates class-centred members regardless of how often they visit.
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Leakage check:** built from two rates only; no totals or exit-period data. Tier B.
+    """)
+    return
+
+
+@app.cell
+def _(df_clean, np, pd):
+    _ratio = np.where(df_clean["AverageFrequency"] > 0, df_clean["AttendedClassesAverage"] / df_clean["AverageFrequency"], 0.0)
+    feat_class_share = pd.Series(np.clip(_ratio, 0, 1), index=df_clean.index, name="class_share")
+    feat_class_share.describe().round(3)
+    return (feat_class_share,)
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    ### Feature 4: `plan_utilisation`
+    **What:** weekly visits ÷ weekly visits allowed (capped at 1).
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Why predictive:** under-using a paid entitlement is the intention–behaviour gap described by DellaVigna and Malmendier (2006).
+    """)
+    return
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Leakage check:** whole-membership rate, unlike the excluded exit-period `Ratio`. Tier B.
+    """)
+    return
+
+
+@app.cell
+def _(df_clean):
+    feat_utilisation = (df_clean["AverageFrequency"] / df_clean["AllowedWeeklyVisitsBySLA"]).clip(0, 1).rename("plan_utilisation")
+    feat_utilisation.describe().round(3)
+    return (feat_utilisation,)
+
+
+@app.cell
+def _(mo):
+    mo.md(r"""
+    The cell below assembles the candidates. Gender (as `is_male`) and age go into a separate **audit frame** that never enters selection; the activity flags are already binary.
+    """)
+    return
 
 
 @app.cell
 def _(
-    missing_fav_drink,
-    missing_fav_lesson,
-    mo,
-    n_duplicates,
-    n_unique_ids,
-    prem_count,
-    std_count,
-    total_cols,
-    total_records,
+    df_clean,
+    feat_class_share,
+    feat_season,
+    feat_unrestricted,
+    feat_utilisation,
+    pd,
 ):
-    mo.md(f"""
-    # 2. Dataset Description
-    *Authorship Note: Lead Author: Abdirahman Mohamed | Group Contributions: Gabriel Aina, Justin Casey, Richie Adu*
+    tier_a = ["UseByTime", "NumberOfReferences", "AthleticsActivities", "WaterActivities", "FitnessActivities", "TeamActivities", "RacketActivities", "CombatActivities", "SpecialActivities", "OtherActivities", "NumberOfActivities", "unrestricted_plan"] + list(feat_season.columns)
+    tier_b = ["AverageFrequency", "AttendedClassesAverage", "class_share", "plan_utilisation"]
+    X_all = pd.concat([df_clean, feat_unrestricted, feat_season, feat_class_share, feat_utilisation], axis=1)[tier_a + tier_b].astype(float)
+    y_all = df_clean["dropout_12m"]
+    audit_frame = pd.DataFrame({"Age": df_clean["Age"], "is_male": (df_clean["Gender"] == "Male").astype(int)})
+    leakage_table = pd.DataFrame(
+        {"feature": tier_a + tier_b, "tier": ["A: sign-up"] * len(tier_a) + ["B: usage rate"] * len(tier_b), "uses totals, dates or exit-period data?": "no"}
+    )
+    leakage_table
+    return X_all, tier_a, tier_b, y_all
 
-    ## 1. Provenance, Source, and Licence Terms
-    The primary dataset (`gym_membership.csv`) contains **{total_records:,}** individual membership records across **{total_cols}** attributes, sourced via Kaggle (simulated fitness center dataset by Tarek Adam) under a **CC0: Public Domain** licence. There are no copyright, commercial restriction, or proprietary usage barriers preventing full research deployment.
 
-    ## 2. Six-Criterion Quality Audit (Week 4)
-    1. **Volume & Dimensionality:** {total_records:,} rows and {total_cols} columns provide adequate sample size for 80/20 train-test splits without suffering from high-dimensional sparsity or runtime latency in Marimo.
-    2. **Completeness & Structural Missingness:** The audit revealed **{n_duplicates}** exact duplicate rows and **{n_unique_ids:,}** unique member IDs. Missing values are concentrated in `fav_group_lesson` ({missing_fav_lesson} missing; 49.7%) and `fav_drink` ({missing_fav_drink} missing; 50.4%). Rather than random data loss, this represents **conditional structural missingness**—members with `attend_group_lesson == False` or `drink_abo == False` naturally have no recorded preferences.
-    3. **Target Balance:** The target label `abonoment_type` is well-balanced (**{std_count} Standard** ({std_count/total_records*100:.1f}%) vs **{prem_count} Premium** ({prem_count/total_records*100:.1f}%)), mitigating majority-class prediction skew during baseline fitting.
-    4. **Relevance to Research Questions:** Direct alignment exists between behavioral attributes (`visit_per_week`, `avg_time_in_gym`, `uses_sauna`) and the target outcomes (`abonoment_type`, `attend_group_lesson`).
-    5. **Licence Compliance:** CC0 Public Domain verified.
-    6. **Initial Bias Assessment:** The presence of `gender` and `Age` requires monitoring during feature selection and clustering to prevent proxy discrimination.
+@app.cell
+def _(mo):
+    mo.md(r"""
+    **Leakage prevention** is built in: roles were assigned before analysis (section 2), leaking roles were removed (section 4), and the data are split **before** selection (Kaufman et al., 2012). Next: an 80/20 stratified split.
     """)
     return
 
 
 @app.cell
-def _(df_raw):
-    # Load dataset for quantitative re-identification audit
-    quasi_cols = ["gender", "Age", "abonoment_type", "avg_time_check_in"]
-    group_sizes = df_raw.groupby(quasi_cols).size()
-    n_singletons = int((group_sizes == 1).sum())
-    singleton_pct = (n_singletons / len(df_raw)) * 100
-    return n_singletons, singleton_pct
+def _(RANDOM_STATE, X_all, train_test_split, y_all):
+    X_train, X_test, y_train, y_test = train_test_split(X_all, y_all, test_size=0.2, stratify=y_all, random_state=RANDOM_STATE)
+    {"train rows": len(X_train), "test rows": len(X_test), "train dropout rate": round(y_train.mean(), 3), "test dropout rate": round(y_test.mean(), 3)}
+    return X_train, y_train
 
 
 @app.cell
-def _(mo, n_singletons, singleton_pct):
-    mo.md(f"""
-    # 9. Ethics, Privacy, Security, and Limitations
-    *Authorship Note: Lead Author: Abdirahman Mohamed*
-
-    ## 1. Data Type Classification Table (Week 3)
-    | Column Name | Data Type Category | Governance & UK GDPR Justification |
-    |---|---|---|
-    | `id`, `birthday` | Personal Data | Direct/unique identifiers. Must be hashed or dropped prior to modeling (Art. 5(1)(c) Data Minimisation). |
-    | `gender`, `Age`, `abonoment_type`, `avg_time_check_in` | Quasi-Identifiers | Indirect attributes. Combinations create significant linkage re-identification risks. |
-    | `visit_per_week`, `avg_time_in_gym`, `uses_sauna` | Non-Personal Data | Operational and behavioral usage logs. |
-
-    ## 2. Quantitative Re-Identification Check (Week 3)
-    Grouping records by four ordinary quasi-identifiers (`gender`, `Age`, `abonoment_type`, `avg_time_check_in`) reveals that **{n_singletons} out of 1,000 members ({singleton_pct:.1f}%) are uniquely singled out**.
-    * **Governance Implication:** Simply stripping the direct `id` column does **not** render the dataset anonymous. To comply with UK GDPR Article 5(1)(c) (*Data Minimisation*), check-in times and ages must be binned into broader categorical ranges before deployment.
-
-    ## 3. Initial Ethical Risk Register (Week 3)
-    | Risk # | Ethical Vulnerability | Applicable UK GDPR Principle | Mitigation Strategy | Academic Citation |
-    |---|---|---|---|---|
-    | 1 | Re-identification via Quasi-Identifiers | Article 5(1)(c) Data Minimisation | Suppress direct IDs; bin continuous age and check-in times into broader 1-hour windows. | Mittelstadt et al. (2016) |
-    | 2 | Proxy Discrimination in Unsupervised Clustering | Article 5(1)(a) Lawfulness & Fairness | Audit $K$-Means clusters to ensure usage groupings do not proxy for protected attributes like age or gender. | Mittelstadt et al. (2016) |
-    | 3 | Automated Decision Opacity | Article 22 Automated Decision-Making | Maintain human-in-the-loop review for automated tier promotion or retention offers. | Mittelstadt et al. (2016) |
+def _(mo):
+    mo.md(r"""
+    **Filter: mutual information** (Guyon and Elisseeff, 2003) captures non-linear dependence. Scores are averaged over 10 seeds, and a **noise floor** is set at the 95th percentile of scores against 20 shuffled labels. Training data only.
     """)
     return
+
+
+@app.cell
+def _(RANDOM_STATE, X_train, mutual_info_classif, np, pd, y_train):
+    _discrete = [X_train[c].nunique() <= 10 for c in X_train.columns]
+    mi_scores = pd.DataFrame(
+        {s: mutual_info_classif(X_train, y_train, discrete_features=_discrete, random_state=s) for s in range(10)},
+        index=X_train.columns,
+    ).mean(axis=1)
+    _rng = np.random.default_rng(RANDOM_STATE)
+    _perm = np.concatenate([mutual_info_classif(X_train, _rng.permutation(y_train.values), discrete_features=_discrete, random_state=i) for i in range(20)])
+    mi_noise_floor = float(np.percentile(_perm, 95))
+    mi_table = mi_scores.rename("mutual_information").to_frame().assign(above_noise_floor=lambda t: t["mutual_information"] > mi_noise_floor).sort_values("mutual_information", ascending=False).round(4)
+    mi_table
+    return mi_noise_floor, mi_table
 
 
 @app.cell
@@ -158,304 +793,265 @@ def _():
 
 
 @app.cell
-def _(df_raw):
-    import matplotlib.pyplot as plt
-    import seaborn as sns
-
-    # Set visualization style
-    sns.set_theme(style="whitegrid")
-
-    fig, axes = plt.subplots(1, 3, figsize=(18, 5))
-
-    # Figure 1: Weekly Visit Distribution by Membership Tier
-    sns.boxplot(
-        data=df_raw,
-        x="abonoment_type",
-        y="visit_per_week",
-        hue="abonoment_type",
-        palette="Set2",
-        legend=False,
-        ax=axes[0],
-    )
-
-    axes[0].set_title(
-        "1. Weekly Visits by Subscription Tier",
-        fontsize=12,
-        fontweight="bold"
-    )
-    axes[0].set_xlabel("Subscription Tier")
-    axes[0].set_ylabel("Visits per Week")
-
-
-    # Figure 2: Group Lesson Attendance (%) by Subscription Tier
-
-    # Calculate percentages within each subscription tier
-    group_pct = (
-        df_raw.groupby("abonoment_type")["attend_group_lesson"]
-        .value_counts(normalize=True)
-        .mul(100)
-        .rename("Percentage")
-        .reset_index()
-    )
-
-    # Plot percentages
-    sns.barplot(
-        data=group_pct,
-        x="abonoment_type",
-        y="Percentage",
-        hue="attend_group_lesson",
-        palette="viridis",
-        ax=axes[1],
-    )
-
-    axes[1].set_title(
-        "2. Group Lesson Attendance by Tier (%)",
-        fontsize=12,
-        fontweight="bold"
-    )
-    axes[1].set_xlabel("Subscription Tier")
-    axes[1].set_ylabel("Percentage of Members (%)")
-    axes[1].set_ylim(0, 100)
-    axes[1].legend(title="Attends Group Lessons")
-
-    # Display percentage labels above each bar
-    for container in axes[1].containers:
-        axes[1].bar_label(
-            container,
-            fmt="%.1f%%",
-            padding=3
-        )
-
-
-    # Figure 3: Average Session Duration Distribution
-    sns.histplot(
-        data=df_raw,
-        x="avg_time_in_gym",
-        hue="abonoment_type",
-        kde=True,
-        element="step",
-        palette="magma",
-        ax=axes[2],
-    )
-
-    axes[2].set_title(
-        "3. Workout Session Duration (Minutes)",
-        fontsize=12,
-        fontweight="bold"
-    )
-    axes[2].set_xlabel("Average Time in Gym (mins)")
-    axes[2].set_ylabel("Frequency")
-
+def _(mi_noise_floor, mi_table, plt):
+    _top = mi_table["mutual_information"].head(5).iloc[::-1]
+    _fig, _ax = plt.subplots(figsize=(8, 3.5))
+    _ax.barh(_top.index, _top.values)
+    _ax.axvline(mi_noise_floor, color="red", linestyle="--", label=f"noise floor ({mi_noise_floor:.4f})")
+    _ax.bar_label(_ax.containers[0], fmt="%.4f", padding=3)
+    _ax.set_xlabel("Mutual information with dropout_12m")
+    _ax.set_title("Mutual information: training data only (top 5)")
+    _ax.legend(loc="lower right")
     plt.tight_layout()
-    plt.show()
+    _fig
     return
 
 
 @app.cell
-def _(df_raw, mo):
-    # Calculate average visits by membership tier
-    avg_visit_std = df_raw[
-        df_raw["abonoment_type"] == "Standard"
-    ]["visit_per_week"].mean()
-
-    avg_visit_prem = df_raw[
-        df_raw["abonoment_type"] == "Premium"
-    ]["visit_per_week"].mean()
-
-    # Calculate actual session duration range
-    min_duration = df_raw["avg_time_in_gym"].min()
-    max_duration = df_raw["avg_time_in_gym"].max()
-
-    mo.md(
-        f"""
-        # 3. Exploratory Data Analysis (EDA)
-
-        *Authorship Note: Lead Author: Gabriel Aina | Group Contributions: Abdirahman Mohamed, Justin Casey, Richie Adu*
-
-        ## 1. Summary Statistics & Key Usage Indicators
-
-        * **Average Weekly Check-ins:** Standard members average **{avg_visit_std:.1f} visits/week**, whereas Premium members average **{avg_visit_prem:.1f} visits/week**.
-        * **Session Duration Range:** Average gym session lengths in the dataset range from **{min_duration:g} to {max_duration:g} minutes**.
-
-        ## 2. Visual Analysis & Behavioral Findings (Week 5)
-
-        ### Finding 1: Visit Frequency as a Tier Separator (Figure 1)
-
-        The distribution of `visit_per_week` provides a comparison of weekly gym attendance between Standard and Premium members. Differences in visit frequency may help identify whether weekly attendance is a useful feature for predicting membership tiers.
-
-        ### Finding 2: Amenity Engagement & Group Class Dynamics (Figure 2)
-
-        Group fitness lesson participation (`attend_group_lesson`) is compared across subscription tiers to investigate whether participation patterns differ between Standard and Premium members. Additional analysis of `uses_sauna` and `drink_abo` could help identify broader amenity engagement patterns.
-
-        ### Finding 3: Session Duration Distribution (Figure 3)
-
-        The distribution of `avg_time_in_gym` shows how average workout duration varies across membership tiers. Comparing the overlap between distributions can help assess whether session duration is useful for distinguishing subscription types. This may also inform future feature engineering, such as estimating total weekly workout time.
-        """
-    )
-    return
-
-
-@app.cell
-def _():
-    return
-
-
-@app.cell
-def _(mo):
-    mo.md("""
-    # 5. Feature Engineering and Selection
-    *Authorship Note: Lead Author: Justin Casey | Group Contributions: Richie Adu, Abdirahman Mohamed, Gabriel Aina*
-
-    ## Overview & Methodology
-    Raw operational logs (`visit_per_week`, `avg_time_in_gym`) provide foundational data, but machine learning models require higher-level signals that capture complex member behaviors. In accordance with Week 7 and Week 9 specifications, all derived features are rigorously evaluated for **predictive rationale** and audited against **data leakage** before inclusion in the modeling pipeline.
+def _(mi_noise_floor, mi_table, mo, tier_b):
+    _above = mi_table.index[mi_table["above_noise_floor"]].tolist()
+    _above_b = [f for f in _above if f in tier_b]
+    mo.md(f"""
+    **Interpretation.** {len(_above)} of {len(mi_table)} features clear the floor ({mi_noise_floor:.4f}); the strongest are `{mi_table.index[0]}` and `{mi_table.index[1]}`. {len(_above_b)} of these are Tier B, but sign-up features such as `NumberOfActivities` and `UseByTime` also clear it, so honest signal exists without usage data. A univariate filter misses redundancy and interactions, so an embedded method follows.
     """)
     return
 
 
 @app.cell
 def _(mo):
-    mo.md("""
-    ### Derived Feature 1: `monthly_workout_hours`
-    * **1. Feature Concept:** Calculates the total estimated time (in hours) a gym member spends working out each month, computed as `(visit_per_week * avg_time_in_gym * 4) / 60`.
-    * **2. Predictive Rationale:** Combines weekly visit frequency with session duration to capture overall engagement volume. High total monthly hours differentiate dedicated fitness enthusiasts from casual subscribers, providing a strong signal for predicting `Premium` subscription retention.
-    * **3. Data Leakage Assessment:** Uses only observable historical attendance logs collected during normal check-ins. It does not incorporate post-hoc churn events or target class labels, preventing temporal or target data leakage.
+    mo.md(r"""
+    **Embedded: L1 logistic regression** (Tibshirani, 1996) zeroes the coefficients of uninformative features while considering all features together. `C` is chosen by 5-fold cross-validated ROC-AUC on standardised training data. It is used for selection only, not as the TB2 model.
     """)
     return
 
 
 @app.cell
-def _(df_raw):
-    df_feat = df_raw.copy()
-    # Compute total estimated monthly workout hours
-    df_feat["monthly_workout_hours"] = (
-        df_feat["visit_per_week"] * df_feat["avg_time_in_gym"] * 4
-    ) / 60.0
-    return (df_feat,)
+def _(
+    LogisticRegression,
+    RANDOM_STATE,
+    StandardScaler,
+    StratifiedKFold,
+    X_train,
+    cross_val_score,
+    make_pipeline,
+    pd,
+    sklearn,
+    y_train,
+):
+    def _l1(c):
+        # sklearn >= 1.8 expresses L1 via l1_ratio; older versions via penalty="l1"
+        _major, _minor = (int(p) for p in sklearn.__version__.split(".")[:2])
+        if (_major, _minor) >= (1, 8):
+            return LogisticRegression(solver="saga", l1_ratio=1.0, C=c, max_iter=5000)
+        return LogisticRegression(solver="saga", penalty="l1", C=c, max_iter=5000)
+
+    _cv = StratifiedKFold(5, shuffle=True, random_state=RANDOM_STATE)
+    l1_cv = pd.Series({c: cross_val_score(make_pipeline(StandardScaler(), _l1(c)), X_train, y_train, cv=_cv, scoring="roc_auc").mean() for c in [0.001, 0.003, 0.01, 0.03, 0.1, 1.0]}, name="cv_roc_auc").round(4)
+    l1_best_c = float(l1_cv.idxmax())
+    _fit = make_pipeline(StandardScaler(), _l1(l1_best_c)).fit(X_train, y_train)
+    l1_coefs = pd.Series(_fit[-1].coef_[0], index=X_train.columns, name="l1_coefficient").round(4).sort_values(key=abs, ascending=False)
+    l1_cv.to_frame().T
+    return l1_best_c, l1_coefs, l1_cv
+
+
+@app.cell
+def _(l1_best_c, l1_coefs, l1_cv, mo):
+    _zero = l1_coefs.index[l1_coefs == 0].tolist()
+    mo.md(f"""
+    **Interpretation.** AUC peaks at C = {l1_best_c} ({l1_cv.max():.3f}), where {len(_zero)} coefficients are zero. The largest are `{l1_coefs.index[0]}` ({l1_coefs.iloc[0]:+.3f}) and `{l1_coefs.index[1]}` ({l1_coefs.iloc[1]:+.3f}); negative means lower risk. Next, the week 9 demonstration: the MI ranking computed on the **full** data.
+    """)
+    return
+
+
+@app.cell
+def _(X_all, mi_table, mutual_info_classif, pd, stats, y_all):
+    _discrete = [X_all[c].nunique() <= 10 for c in X_all.columns]
+    _full = pd.DataFrame({s: mutual_info_classif(X_all, y_all, discrete_features=_discrete, random_state=s) for s in range(10)}, index=X_all.columns).mean(axis=1)
+    _train = mi_table["mutual_information"].reindex(_full.index)
+    leak_demo = pd.Series(
+        {
+            "Spearman rank agreement (train vs full)": round(stats.spearmanr(_train, _full)[0], 3),
+            "top-5 overlap": len(set(_train.nlargest(5).index) & set(_full.nlargest(5).index)),
+        }
+    )
+    leak_demo
+    return (leak_demo,)
+
+
+@app.cell
+def _(leak_demo, mo):
+    mo.md(f"""
+    **Interpretation.** The rankings agree closely here (Spearman {leak_demo.iloc[0]:.2f}; {leak_demo.iloc[1]}/5 shared top features). But any difference is borrowed from test labels, so selection stays on training data. Next: redundant pairs.
+    """)
+    return
+
+
+@app.cell
+def _(X_train, np):
+    _c = X_train.corr()
+    redundant_pairs = _c.where(np.triu(np.ones(_c.shape), k=1).astype(bool)).stack().rename("r").loc[lambda s: s.abs() > 0.7].round(3)
+    redundant_pairs.to_frame()
+    return (redundant_pairs,)
+
+
+@app.cell
+def _(mo, redundant_pairs):
+    mo.md(f"""
+    **Interpretation.** {len(redundant_pairs)} pair(s) exceed |r| = 0.7: {'; '.join(f'`{a}`–`{b}` ({r:+.2f})' for (a, b), r in redundant_pairs.items()) if len(redundant_pairs) else 'none'}. The weaker member of each pair is dropped. `unrestricted_plan` mirrors `class_share` because restricted plans are class plans.
+    """)
+    return
+
+
+@app.cell
+def _(X_train, l1_coefs, mi_table, pd, redundant_pairs, tier_a, tier_b):
+    # Rule 1: from each redundant pair (strongest first), drop the member with lower mutual information
+    _redundant_drop = set()
+    for (_a, _b), _r in redundant_pairs.abs().sort_values(ascending=False).items():
+        if _a not in _redundant_drop and _b not in _redundant_drop:
+            _redundant_drop.add(_a if mi_table.loc[_a, "mutual_information"] < mi_table.loc[_b, "mutual_information"] else _b)
+    # Rule 2: binary features held by fewer than 1% of training members are too rare to learn from
+    _rare = {c for c in X_train.columns if X_train[c].nunique() == 2 and X_train[c].mean() < 0.01}
+    L1_MIN = 0.05  # minimum absolute standardised coefficient counted as a meaningful L1 weight
+    _rows = []
+    for _f in tier_a + tier_b:
+        _mi_ok = bool(mi_table.loc[_f, "above_noise_floor"])
+        _l1_ok = abs(l1_coefs[_f]) >= L1_MIN
+        if _f in _redundant_drop:
+            _decision, _reason = "exclude", "redundant: near copy (|r| > 0.7) of a feature with more signal"
+        elif _f in _rare:
+            _decision, _reason = "exclude", "rare: held by under 1% of members"
+        elif _mi_ok and _l1_ok:
+            _decision, _reason = "keep", "both methods find signal"
+        elif _mi_ok:
+            _decision, _reason = "keep", "above MI noise floor"
+        elif _l1_ok:
+            _decision, _reason = "keep", "meaningful L1 weight alongside other features"
+        else:
+            _decision, _reason = "exclude", "near-zero: below MI noise floor and negligible L1 weight"
+        _rows.append({"feature": _f, "tier": "A" if _f in tier_a else "B", "mutual_information": mi_table.loc[_f, "mutual_information"], "l1_coefficient": l1_coefs[_f], "decision": _decision, "reason": _reason})
+    selection_decision = pd.DataFrame(_rows).sort_values(["decision", "mutual_information"], ascending=[False, False]).reset_index(drop=True)
+    final_features = selection_decision.loc[selection_decision["decision"] == "keep", "feature"].tolist()
+    selection_decision
+    return L1_MIN, final_features
+
+
+@app.cell
+def _(L1_MIN, final_features, mo, tier_a):
+    _kept_a = [f for f in final_features if f in tier_a]
+    mo.md(f"""
+    ## Final feature set
+    **{len(final_features)} kept** ({len(_kept_a)} Tier A, {len(final_features) - len(_kept_a)} Tier B): {', '.join(f'`{f}`' for f in final_features)}. **Rule:** drop the weaker member of each redundant pair; drop features held by under 1% of members; keep a feature that clears the MI floor **or** has a standardised L1 coefficient of at least {L1_MIN}. The derived `class_share` and `plan_utilisation` replace the raw rates they were built from.
+
+    **Ethics of selection:** excluding age and gender does not remove proxy bias (activity type may track both), so TB2 audits predictions by group. Inflated performance would be a reliability failure, so leakage control is also an ethical safeguard.
+    """)
+    return
 
 
 @app.cell
 def _(mo):
-    mo.md("""
-    ### Derived Feature 2: `amenity_engagement_score`
-    * **1. Feature Concept:** An additive interaction index measuring total premium amenity usage, computed by summing active boolean indicators for `uses_sauna`, `drink_abo`, and `personal_training`.
-    * **2. Predictive Rationale:** Members who utilize multiple add-on services demonstrate higher commitment to the facility ecosystem and a higher willingness to pay, making multi-amenity usage a strong indicator of holding a `Premium` tier (`abonoment_type`).
-    * **3. Data Leakage Assessment:** Evaluates active subscription flags at the baseline audit timestamp. Amenity usage flags are independent of target outcome assignment and contain no future information.
+    mo.md(r"""
+    # 9. Ethics, Privacy, Security and Limitations
+    *Authorship: Lead — Abdirahman Mohamed*
+
+    | Columns | UK GDPR category | Handling |
+    |---|---|---|
+    | `Id` | Pseudonymous identifier | Dropped |
+    | `Age`, `Gender`, dates | Quasi-identifiers | Dates dropped; age and gender audit only |
+    | Plan, activities, usage, spend | Behavioural / financial | Modelled (non-leaking only) |
+    | Special category (Art. 9) | None present | — |
+    | Under-18 records | Children's data (Recital 38) | Excluded |
+
+    The next cell tests the "anonymised" claim: how many members are unique on age, gender and enrolment date?
     """)
     return
 
 
 @app.cell
-def _(df_feat):
-    # Sum boolean amenity flags into an aggregate score
-    amenity_cols = ["uses_sauna", "drink_abo", "personal_training"]
-    df_feat["amenity_engagement_score"] = df_feat[amenity_cols].astype(int).sum(axis=1)
+def _(df_raw, pd):
+    _d = df_raw.assign(
+        start_day=pd.to_datetime(df_raw["EnrollmentStart"]).dt.date,
+        start_month_year=pd.to_datetime(df_raw["EnrollmentStart"]).dt.to_period("M"),
+        age_band=pd.cut(df_raw["Age"], [-1, 17, 25, 35, 50, 120]),
+    )
+
+    def _unique_share(cols):
+        _sizes = _d.groupby(cols, observed=True).size()
+        return round((_sizes == 1).sum() / len(_d), 3)
+
+    reid_table = pd.Series(
+        {
+            "age + gender + exact enrolment day": _unique_share(["Age", "Gender", "start_day"]),
+            "age band + gender + enrolment month (mitigated)": _unique_share(["age_band", "Gender", "start_month_year"]),
+        },
+        name="share of members uniquely identified",
+    )
+    reid_table
+    return (reid_table,)
+
+
+@app.cell
+def _(mo, reid_table):
+    mo.md(f"""
+    **Interpretation.** {reid_table.iloc[0]:.0%} of members are unique on exact age, gender and enrolment day, so anyone knowing when a friend joined could find their record. Generalising to age band and month cuts this to {reid_table.iloc[1]:.1%} (k-anonymity; Sweeney, 2002); the modelling data hold no dates at all.
+
+    ## Risk register
+    | # | Risk | UK GDPR | Mitigation | Source |
+    |---|---|---|---|---|
+    | 1 | Re-identification ({reid_table.iloc[0]:.0%} unique) | Art. 5(1)(c); Recital 26 | Drop dates and IDs; band outputs | Sweeney (2002) |
+    | 2 | Discriminatory targeting (dropout varies by age) | Art. 5(1)(a) fairness | Age and gender audit-only; TB2 fairness audit | Barocas and Selbst (2016) |
+    | 3 | Unexplained automated decisions | Art. 22 | Interpretable baseline; human review of offers | Mittelstadt et al. (2016) |
+    | 4 | Inflated performance (leakage, censoring) | Art. 5(1)(d) accuracy | Leakage roles; 12-month window; split before selection | Kaufman et al. (2012) |
+    | 5 | Children's data (2,686 records) | Recital 38; Art. 8 | Excluded from analysis | GDPR text (academic source: TB2 gap) |
+
+    **Security:** data stay in the private repository, and the cohort holds no dates or IDs (Art. 5(1)(f); Art. 32); TB2 week 19 covers deployment threats. **Source:** publication was permitted by the facility, and CC BY 4.0 allows reuse with attribution, but the re-identification result means the group treats the data as personal data throughout.
+
+    **Week 10 checkpoint:** re-identification, leakage and children are addressed; risk 5 still needs a peer-reviewed source. **Limitations:** a single facility, 2014–2018 joiners only, partial outcome exposure in Tier B, and rare activity types.
+    """)
     return
 
 
 @app.cell
 def _(mo):
-    mo.md("""
-    ### Derived Feature 3: `session_intensity_ratio`
-    * **1. Feature Concept:** Measures average session duration relative to visit frequency, computed as `avg_time_in_gym / (visit_per_week + 1)`.
-    * **2. Predictive Rationale:** Distinguishes "marathon session" members (infrequent long visits) from "habitual check-in" members (frequent short visits). This ratio captures behavioral style rather than raw volume alone.
-    * **3. Data Leakage Assessment:** Derived entirely from historical attendance metrics available at inference time. No future target metrics or downstream labels are used.
+    mo.md(r"""
+    # References
+    *UWE Harvard (Cite Them Right). Section 10 will hold the final list in TB2.*
+
+    Barocas, S. and Selbst, A.D. (2016) Big data's disparate impact. *California Law Review*, 104(3), pp. 671–732.
+
+    Breiman, L. (2001) Random forests. *Machine Learning*, 45(1), pp. 5–32.
+
+    Clavel San Emeterio, I., García-Unanue, J., Iglesias-Soler, E., Felipe, J.L. and Gallardo, L. (2019) Prediction of abandonment in Spanish fitness centres. *European Journal of Sport Science*, 19(2), pp. 217–224. doi: 10.1080/17461391.2018.1510036.
+
+    DellaVigna, S. and Malmendier, U. (2006) Paying not to go to the gym. *American Economic Review*, 96(3), pp. 694–719. doi: 10.1257/aer.96.3.694.
+
+    Domingos, P. (2012) A few useful things to know about machine learning. *Communications of the ACM*, 55(10), pp. 78–87.
+
+    Fayyad, U., Piatetsky-Shapiro, G. and Smyth, P. (1996) From data mining to knowledge discovery in databases. *AI Magazine*, 17(3), pp. 37–54.
+
+    Guyon, I. and Elisseeff, A. (2003) An introduction to variable and feature selection. *Journal of Machine Learning Research*, 3, pp. 1157–1182.
+
+    Kaufman, S., Rosset, S., Perlich, C. and Stitelman, O. (2012) Leakage in data mining: formulation, detection, and avoidance. *ACM Transactions on Knowledge Discovery from Data*, 6(4), pp. 1–21. doi: 10.1145/2382577.2382579.
+
+    Mittelstadt, B.D., Allo, P., Taddeo, M., Wachter, S. and Floridi, L. (2016) The ethics of algorithms: mapping the debate. *Big Data & Society*, 3(2), pp. 1–21.
+
+    Paullada, A., Raji, I.D., Bender, E.M., Denton, E. and Hanna, A. (2021) Data and its (dis)contents: a survey of dataset development and use in machine learning research. *Patterns*, 2(11), 100336. doi: 10.1016/j.patter.2021.100336.
+
+    Pinheiro, P. and Cavique, L. (2021) Regular sports services: dataset of demographic, frequency and service level agreement. *Data in Brief*, 36, 107054. doi: 10.1016/j.dib.2021.107054.
+
+    Rubin, D.B. (1976) Inference and missing data. *Biometrika*, 63(3), pp. 581–592.
+
+    Saito, T. and Rehmsmeier, M. (2015) The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets. *PLOS ONE*, 10(3), e0118432.
+
+    Sperandei, S., Vieira, M.C. and Reis, A.C. (2016) Adherence to physical activity in an unsupervised setting: explanatory variables for high attrition rates among fitness center members. *Journal of Science and Medicine in Sport*, 19(11), pp. 916–920.
+
+    Sweeney, L. (2002) k-anonymity: a model for protecting privacy. *International Journal of Uncertainty, Fuzziness and Knowledge-Based Systems*, 10(5), pp. 557–570.
+
+    Tibshirani, R. (1996) Regression shrinkage and selection via the lasso. *Journal of the Royal Statistical Society: Series B*, 58(1), pp. 267–288.
+
+    Tukey, J.W. (1977) *Exploratory data analysis*. Reading, MA: Addison-Wesley.
+
+    van Buuren, S. (2018) *Flexible imputation of missing data*. 2nd edn. Boca Raton, FL: CRC Press.
     """)
-    return
-
-
-@app.cell
-def _(df_feat):
-    # Compute workout intensity ratio (adding 1 to prevent division by zero)
-    df_feat["session_intensity_ratio"] = df_feat["avg_time_in_gym"] / (
-        df_feat["visit_per_week"] + 1.0
-    )
-    return
-
-
-@app.cell
-def _(df_feat, pd):
-    # Binary encoding and one-hot encoding for categorical attributes
-    df_encoded = df_feat.drop(columns=["id", "birthday"], errors="ignore").copy()
-
-    # Encode binary target y: Premium = 1, Standard = 0
-    df_encoded["target_premium"] = (
-        df_encoded["abonoment_type"] == "Premium"
-    ).astype(int)
-
-    # One-hot encode categorical features
-    cat_cols = ["gender", "fav_group_lesson", "fav_drink"]
-    df_model = pd.get_dummies(
-        df_encoded.drop(columns=["abonoment_type"]),
-        columns=cat_cols,
-        dummy_na=True,
-        drop_first=True,
-    )
-    return (df_model,)
-
-
-@app.cell
-def _(df_model, pd):
-
-    from sklearn.feature_selection import mutual_info_classif
-    from sklearn.model_selection import train_test_split
-
-    # Separate input features X and target label y
-    X = df_model.drop(columns=["target_premium"])
-    y = df_model["target_premium"]
-
-    # Convert categorical features into numerical variables
-    X = pd.get_dummies(X, drop_first=False, dtype=int)
-
-    # CRITICAL LEAKAGE GUARD:
-    # Train/Test split BEFORE feature selection
-    X_train, X_test, y_train, y_test = train_test_split(
-        X,
-        y,
-        test_size=0.2,
-        random_state=42,
-        stratify=y
-    )
-
-    # Calculate mutual information using training data only
-    mi_scores = mutual_info_classif(
-        X_train.fillna(0),
-        y_train,
-        random_state=42
-    )
-
-    # Rank features by mutual information score
-    mi_df = (
-        pd.DataFrame({
-            "Feature": X_train.columns,
-            "Mutual_Info_Score": mi_scores
-        })
-        .sort_values("Mutual_Info_Score", ascending=False)
-        .reset_index(drop=True)
-    )
-
-    mi_df
-
-    return (mi_df,)
-
-
-@app.cell
-def _(mi_df, mo):
-    top_feature = mi_df.iloc[0]["Feature"]
-    top_score = mi_df.iloc[0]["Mutual_Info_Score"]
-
-    mo.md(
-        f"""
-        ## Feature Selection Analysis & Results (Week 9)
-
-        ### 1. Leakage Guard Implementation
-        To adhere strictly to Week 9 guidelines, feature selection was performed **exclusively on the training dataset (`X_train`)** after an 80/20 stratified split. Evaluating feature relevance on the combined dataset would leak test set distributions into model selection choices, leading to over-optimistic performance estimates.
-
-        ### 2. Mutual Information Ranking Findings
-        * **Top Predictive Feature:** **`{top_feature}`** achieved the highest Mutual Information score (**{top_score:.4f}**), confirming that behavioral engagement volume provides the strongest predictive signal for subscription tier allocation.
-        * **Derived Feature Validation:** The engineered attributes (`monthly_workout_hours` and `amenity_engagement_score`) rank consistently higher than raw demographic indicators (`gender`), validating our feature engineering hypothesis from Week 7.
-        * **Feature Elimination Strategy:** Low-scoring features with near-zero mutual information will be candidates for elimination in **Section 6 (Modelling)** to minimize model complexity and prevent overfitting.
-        """
-    )
     return
 
 
